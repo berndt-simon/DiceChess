@@ -27,14 +27,15 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Build
+        run: dotnet build DiceChess.slnx
+
+      # After the build: MinVer's target only exists once its package is restored.
       - name: Version
         id: version
         run: |
           echo "version=$(dotnet msbuild DiceChess.csproj -t:MinVer -getProperty:PackageVersion -nologo)" >> "$GITHUB_OUTPUT"
           echo "numeric=$(dotnet msbuild DiceChess.csproj -t:MinVer -getProperty:MinVerMajor -nologo).$(dotnet msbuild DiceChess.csproj -t:MinVer -getProperty:MinVerMinor -nologo).$(dotnet msbuild DiceChess.csproj -t:MinVer -getProperty:MinVerPatch -nologo).0" >> "$GITHUB_OUTPUT"
-
-      - name: Build
-        run: dotnet build DiceChess.slnx
 
       - name: Test
         run: dotnet test --project tests/DiceChess.Core.Tests
