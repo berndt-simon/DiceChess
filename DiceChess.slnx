@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="DiceChess.csproj" />
+  <Project Path="src/DiceChess.Analyzers/DiceChess.Analyzers.csproj" />
+  <Project Path="src/DiceChess.Core/DiceChess.Core.csproj" />
+  <Project Path="tests/DiceChess.Core.Tests/DiceChess.Core.Tests.csproj" />
+</Solution>

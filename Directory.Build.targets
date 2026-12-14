@@ -1,0 +1,8 @@
+<Project>
+    <!-- Here, not in Directory.Build.props: TargetFramework is only known after the project body. -->
+    <PropertyGroup Condition=" '$(TargetFramework)' == 'net11.0' ">
+        <!-- Runtime async (.NET 11 preview feature for user code): the runtime, not compiler-generated
+             state machines, implements async methods. -->
+        <Features>$(Features);runtime-async=on</Features>
+    </PropertyGroup>
+</Project>

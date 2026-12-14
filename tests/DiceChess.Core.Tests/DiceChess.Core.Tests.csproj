@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <RootNamespace>DiceChess.Core.Tests</RootNamespace>
+        <!-- xunit's generated Main blocks on GetAwaiter().GetResult() (RS0030). xunit's own switch
+             silences only that generated file; our code stays fully analyzed. -->
+        <DefineConstants>$(DefineConstants);XUNIT_GENERATED_DISABLE_WARNINGS</DefineConstants>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="xunit.v3.mtp-v2" />
+        <!-- Only so JetBrains Rider detects the test project; MTP does not need it. -->
+        <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\src\DiceChess.Core\DiceChess.Core.csproj" />
+    </ItemGroup>
+
+</Project>

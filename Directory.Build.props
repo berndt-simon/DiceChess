@@ -1,0 +1,29 @@
+<Project>
+    <PropertyGroup>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>disable</ImplicitUsings>
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+        <InvariantGlobalization>true</InvariantGlobalization>
+        <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+        <IsPackable>false</IsPackable>
+        <AnalysisLevel>latest</AnalysisLevel>
+        <!-- Godot only understands Debug/ExportDebug/ExportRelease; keep the other
+             projects config-compatible so one solution build works. -->
+        <Configurations Condition=" '$(UsingGodotNETSdk)' != 'true' ">Debug;Release;ExportDebug;ExportRelease</Configurations>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Versioning">
+        <!-- Version from git tags set by hand: v1.2.3 releases exactly 1.2.3; later commits are
+             1.2.4-preview.0.<height>. LAN games only pair builds with the same version. -->
+        <MinVerTagPrefix>v</MinVerTagPrefix>
+        <MinVerDefaultPreReleaseIdentifiers Condition="'$(MinVerDefaultPreReleaseIdentifiers)' == ''">preview.0</MinVerDefaultPreReleaseIdentifiers>
+        <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="MinVer" PrivateAssets="all" />
+        <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" />
+    </ItemGroup>
+</Project>
