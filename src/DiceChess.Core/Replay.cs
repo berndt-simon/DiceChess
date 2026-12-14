@@ -39,8 +39,11 @@ public sealed class Replay(string? gameVersion, string rulesName, int seed, stri
     /// (movement, the die, <see cref="DiceStream"/>, the stuck-chip rule) or the text layout
     /// changes in a way older builds cannot read.
     /// </summary>
-    /// <remarks>1: first layout. 2: adds the <c>version</c> line; rules unchanged.</remarks>
-    public const int Revision = 2;
+    /// <remarks>
+    /// 1: first layout. 2: adds the <c>version</c> line; rules unchanged. 3: the <c>rules</c> line
+    /// can name another preset (Forfeit, Reroll); builds before it would play those as Classic.
+    /// </remarks>
+    public const int Revision = 3;
 
     /// <summary>
     /// Oldest revision this build still plays. Raise it when a rules change makes older replays

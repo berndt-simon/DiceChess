@@ -18,6 +18,8 @@ public sealed partial class BoardView : Node3D
     private const float GhostScale = 0.95f;
 
     private readonly Dictionary<int, MeshInstance3D> _chips = [];
+    private string _riskWord = string.Empty;
+    private Tween? _flip;
     private readonly Queue<Func<Tween?>> _steps = new();
     private readonly List<Node3D> _markers = [];
     private readonly List<Label3D> _coordinates = [];
@@ -143,6 +145,10 @@ public sealed partial class BoardView : Node3D
 
     public void Reset(Board board)
     {
+        // A flipped table from the last match stands back on its feet.
+        _flip?.Kill();
+        _flip = null;
+        Transform = Transform3D.Identity;
         _steps.Clear();
         _active?.Kill();
         _active = null;
@@ -233,17 +239,21 @@ public sealed partial class BoardView : Node3D
 
     /// <summary>
     /// Ring and floating label on the chip the player is considering: how likely a fresh roll
-    /// leaves it without a move, which destroys it. Null hides them.
+    /// leaves it without a move. Null hides them.
     /// </summary>
-    public void ShowRisk(Square? square, double risk)
+    /// <param name="square">The chip; null hides ring and label.</param>
+    /// <param name="risk">Chance a fresh roll has no move for it.</param>
+    /// <param name="stuckWord">What that means under the current rules, e.g. "dies".</param>
+    public void ShowRisk(Square? square, double risk, string stuckWord)
     {
-        if (square == _riskSquare && Math.Abs(risk - _riskShown) < 1e-9)
+        if (square == _riskSquare && Math.Abs(risk - _riskShown) < 1e-9 && stuckWord == _riskWord)
         {
             return;
         }
 
         _riskSquare = square;
         _riskShown = risk;
+        _riskWord = stuckWord;
         _riskRing.Visible = square is not null;
         _riskLabel.Visible = square is not null;
 
@@ -260,7 +270,7 @@ public sealed partial class BoardView : Node3D
         _riskLabel.Modulate = color;
         _riskLabel.Text = risk <= 0
             ? "safe"
-            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{risk * 100:0}% dies");
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{risk * 100:0}% {stuckWord}");
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -616,6 +626,74 @@ public sealed partial class BoardView : Node3D
         throw new InvalidOperationException($"No chip node on {square}.");
     }
 
+    /// <summary>
+    /// Someone gave up: <paramref name="leaver"/>'s edge of the board lifts, every chip is flung
+    /// away from them, and the chips burst as they come down. Whatever was animating stops.
+    /// </summary>
+    public void FlipTable(Side leaver)
+    {
+        _steps.Clear();
+        _active?.Kill();
+        _active = null;
+        ClearMarkers();
+        ClearGhost();
+        ShowRisk(null, 0, string.Empty);
+        _selectedChip = null;
+        _lastFrom.Visible = false;
+        _lastTo.Visible = false;
+
+        // Which way the leaver sits along Z: their back rank is on that side.
+        var leaverZ = MathF.Sign(ToWorld(leaver == Side.White ? new Square(0, 0) : new Square(0, Square.Size - 1)).Z);
+        var hinge = new Vector3(0f, 0f, -leaverZ * 4.6f);
+        var flights = new List<ChipFlight>(_chips.Count);
+
+        foreach (var chip in _chips.Values)
+        {
+            var side = chip.MaterialOverride == _chipMaterials[(int)Side.White] ? Side.White : Side.Black;
+            // Low and short enough that the far side's chips stay in view.
+            var velocity = new Vector3(Jitter() * 2.2f, 4.2f + 1.8f * (float)_random.NextDouble(), -leaverZ * (1.2f + 2.2f * (float)_random.NextDouble()));
+            var spin = new Vector3(Jitter(), Jitter(), Jitter()).Normalized() * (7f + 9f * (float)_random.NextDouble());
+            flights.Add(new ChipFlight(chip, side, chip.Position, velocity, spin, 0.06f + 0.14f * (float)_random.NextDouble()));
+        }
+
+        _chips.Clear();
+        Rig.Shake(0.5f);
+
+        const float airtime = 0.8f;
+        const float gravity = -14f;
+        _flip = CreateTween();
+        _flip.TweenMethod(
+            Callable.From<float>(t =>
+            {
+                // The board rears up on the leaver's side and drops back.
+                var lift = MathF.Sin(MathF.Min(t / 0.7f, 1f) * MathF.PI) * 0.42f;
+                var basis = new Basis(Vector3.Right, -leaverZ * lift);
+                Transform = new Transform3D(basis, hinge - basis * hinge);
+
+                foreach (var flight in flights)
+                {
+                    var time = MathF.Max(0f, t - flight.Delay);
+                    var position = flight.Start + flight.Velocity * time + new Vector3(0f, 0.5f * gravity * time * time, 0f);
+                    flight.Chip.Position = position with { Y = MathF.Max(position.Y, 0f) };
+                    flight.Chip.Rotation = flight.Spin * time;
+                }
+            }),
+            0f,
+            airtime,
+            airtime);
+
+        foreach (var flight in flights)
+        {
+            _flip.TweenInterval(0.035f);
+            _flip.TweenCallback(Callable.From(() =>
+            {
+                Effects.Explode(this, flight.Chip.Position, Palette.ChipColor(flight.Side));
+                Rig.Shake(0.2f);
+                flight.Chip.QueueFree();
+            }));
+        }
+    }
+
     private Tween NewTween() => CreateTween();
 
     private float Jitter() => (float)(_random.NextDouble() * 2.0 - 1.0);
@@ -727,6 +805,8 @@ public sealed partial class BoardView : Node3D
                 // Flat tiles only shade themselves: casting gives striped, flickering shadow acne.
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
             };
+            // Fixed per tile, so the grain or veining stays put however the board moves.
+            node.SetInstanceShaderParameter("tile_seed", node.Position);
             ((square.File + square.Rank) % 2 == 0 ? _darkTiles : _lightTiles).Add(node);
             AddChild(node);
         }
@@ -781,4 +861,5 @@ public sealed partial class BoardView : Node3D
         OutlineSize = 0
     };
     private readonly record struct InlayStrip(Mesh Mesh, Vector3 Position);
+    private readonly record struct ChipFlight(MeshInstance3D Chip, Side Side, Vector3 Start, Vector3 Velocity, Vector3 Spin, float Delay);
 }

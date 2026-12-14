@@ -10,6 +10,9 @@ namespace DiceChess;
 /// <summary>Scene root. Builds the world in code and wires the pieces together.</summary>
 public sealed partial class Main : Node3D
 {
+	// Before any field below or any text on screen.
+	static Main() => AppCulture.Apply();
+
 	private readonly CameraRig _rig = new() { Name = "CameraRig" };
 	private readonly Hud _hud = new() { Name = "Hud" };
 	private readonly Preferences _preferences = Preferences.Load();
@@ -60,6 +63,16 @@ public sealed partial class Main : Node3D
 			_preferences.Inlay = on;
 			_preferences.Save();
 		};
+		_director.Rules = RuleSet.For(_preferences.StuckRule);
+		_hud.ShowRules(_preferences.StuckRule);
+		_hud.StuckRuleChosen += rule =>
+		{
+			_director.Rules = RuleSet.For(rule);
+			_preferences.StuckRule = rule;
+			_preferences.Save();
+		};
+		_hud.ForfeitPressed += _director.ForfeitByLocalPlayer;
+
 		_hud.BotLevelChosen += level =>
 		{
 			_preferences.BotLevel = level;
@@ -137,6 +150,11 @@ public sealed partial class Main : Node3D
 				break;
 		}
 
+		if (DevOptions.ForfeitAfter > 0)
+		{
+			GetTree().CreateTimer(DevOptions.ForfeitAfter).Timeout += _director.ForfeitByLocalPlayer;
+		}
+
 		if (replayError is not null)
 		{
 			_hud.SetMenuError(replayError);
@@ -159,6 +177,9 @@ public sealed partial class Main : Node3D
 	private void OnMenuChosen(MenuChoice choice)
 	{
 		_director.BotLevel = _hud.BotLevel;
+
+		// A replay or a LAN host may have set other rules; the menu's choice counts again.
+		_director.Rules = RuleSet.For(_preferences.StuckRule);
 
 		if (choice is not (MenuChoice.HostLan or MenuChoice.JoinLan or MenuChoice.WatchLan))
 		{

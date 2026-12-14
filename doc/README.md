@@ -2,12 +2,13 @@
 
 Chess with generic chips. Each turn the player:
 
-1. **Picks** one of their chips. They may pick a different one until they roll.
-2. **Rolls** a weighted die whose faces are the six chess classes.
-3. **Moves** the chip as that class, using normal chess movement and captures, for this one
+1. **Picks** one of their chips with a click, which also **rolls** a weighted die whose faces
+   are the six chess classes. Hovering first shows what each face would do.
+2. **Moves** the chip as that class, using normal chess movement and captures, for this one
    move only.
 
-If the rolled class has **no legal move**, the chip is **destroyed** and the turn ends. There
+If the rolled class has **no legal move**, the chip is **destroyed** and the turn ends (the
+classic rule; the menu's "No move?" can instead lose the turn or roll again). There
 is no king, check or checkmate. A side loses when all its chips are gone. The match is a draw
 after 100 plies (50 turns each) without a capture or a destroyed chip.
 
@@ -47,8 +48,7 @@ dotnet test --project tests\DiceChess.Core.Tests
 `run.cmd` finds the newest Godot 4.8 .NET console build under `C:\prj\GodotSdk`. Set
 `DICECHESS_GODOT` or pass `-Godot <exe>` to use a different one.
 
-Controls: left-click picks a chip, or a destination after the roll. Space (or clicking the
-picked chip again) rolls. Right-drag orbits the camera, the wheel zooms, R resets the view,
+Controls: left-click a chip to roll for it, then a destination. Forfeit is in the Esc menu. Right-drag orbits the camera, the wheel zooms, R resets the view,
 F11 toggles exclusive fullscreen, and Esc opens the menu.
 
 The board comes in walnut and maple or in marble (white Carrara squares, bluish-grey Bardiglio
@@ -159,7 +159,8 @@ Everything that varies by play style lives on `RuleSet`:
 - Movement per class: pass a different `IMovementRule` for any `PieceKind`. For example, a
   pawn rule that reverses at the far wall removes the endgame bias described above.
 - `StuckRule`: `Destroy` (classic), `ForfeitTurn`, or `Reroll`. All three are implemented
-  and tested, and the bot handles all three.
+  and tested, and the bot handles all three. They are the presets `Classic`, `Forfeit` and
+  `Reroll`, picked in the menu ("No move?"); replays and LAN hosts send the preset's name.
 - `QuietPlyLimit` and `StartingLayout`.
 
 A variant that needs per-chip state (for example a "bounced" pawn direction) would add that

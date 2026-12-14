@@ -1,3 +1,4 @@
+using DiceChess.Core;
 using DiceChess.Core.Bots;
 using DiceChess.Core.Lobby;
 using DiceChess.View;
@@ -22,6 +23,9 @@ public sealed class Preferences
 
     public BotLevel BotLevel { get; set; } = BotLevel.Medium;
 
+    /// <summary>What happens to a chip whose rolled class has no move.</summary>
+    public StuckChipRule StuckRule { get; set; } = StuckChipRule.Destroy;
+
     /// <summary>Name for LAN games; null until the player types one (the machine name is used).</summary>
     public string? Nickname { get; set; }
 
@@ -38,6 +42,7 @@ public sealed class Preferences
         preferences.BoardStyle = Parse(file.GetValue(Look, "board", "").AsString(), preferences.BoardStyle);
         preferences.Inlay = file.GetValue(Look, "inlay", preferences.Inlay).AsBool();
         preferences.BotLevel = Parse(file.GetValue(Play, "bot_level", "").AsString(), preferences.BotLevel);
+        preferences.StuckRule = Parse(file.GetValue(Play, "no_move", "").AsString(), preferences.StuckRule);
         var nickname = file.GetValue(Play, "nickname", "").AsString();
         preferences.Nickname = nickname.Length > 0 ? LobbyAnnouncement.CleanNickname(nickname) : null;
         return preferences;
@@ -49,6 +54,7 @@ public sealed class Preferences
         file.SetValue(Look, "board", BoardStyle.ToString());
         file.SetValue(Look, "inlay", Inlay);
         file.SetValue(Play, "bot_level", BotLevel.ToString());
+        file.SetValue(Play, "no_move", StuckRule.ToString());
 
         if (Nickname is { } nickname)
         {

@@ -131,6 +131,20 @@ public sealed partial class Hud : CanvasLayer
         SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
     };
 
+    private readonly OptionButton _rules = new()
+    {
+        SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+        TooltipText = "What happens when the rolled class has no legal move. Applies from the next match; over the LAN the host's choice counts."
+    };
+
+    private readonly Button _forfeit = new()
+    {
+        Text = "Forfeit",
+        TooltipText = "Give up this match. The opponent wins.",
+        Visible = false,
+        CustomMinimumSize = new Vector2(120, 40)
+    };
+
     private readonly OptionButton _board = new()
     {
         SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
@@ -156,6 +170,12 @@ public sealed partial class Hud : CanvasLayer
 
     /// <summary>The player picked another board look in the menu.</summary>
     public event Action<BoardStyle>? BoardStyleChosen;
+
+    /// <summary>The player picked what happens to a chip without a move.</summary>
+    public event Action<StuckChipRule>? StuckRuleChosen;
+
+    /// <summary>The player gives up the running match.</summary>
+    public event Action? ForfeitPressed;
 
     /// <summary>The player switched the metal inlay on or off.</summary>
     public event Action<bool>? InlayToggled;
@@ -202,6 +222,9 @@ public sealed partial class Hud : CanvasLayer
     public bool MenuVisible => _menu.Visible;
 
     /// <summary>Show saved look choices in the menu without raising the change events.</summary>
+    /// <summary>Show the saved stuck-chip rule without raising the change event.</summary>
+    public void ShowRules(StuckChipRule rule) => _rules.Selected = (int)rule;
+
     public void ShowLook(BoardStyle style, bool inlay)
     {
         _board.Selected = (int)style;
@@ -270,7 +293,8 @@ public sealed partial class Hud : CanvasLayer
     /// The die's odds, plus what each face would do to the chip on <paramref name="focus"/>:
     /// <paramref name="movesPerFace"/> holds its legal move count per <see cref="PieceKind"/>.
     /// </summary>
-    public void SetDie(WeightedDie die, PieceKind? highlight, Square? focus, ReadOnlySpan<int> movesPerFace)
+    /// <param name="stuckOutcome">What a face without moves does under the current rules, e.g. "DIES".</param>
+    public void SetDie(WeightedDie die, PieceKind? highlight, Square? focus, ReadOnlySpan<int> movesPerFace, string stuckOutcome)
     {
         var showOutcome = focus is not null && movesPerFace.Length == PieceKinds.Count;
         _dieFocus.Text = focus is { } at ? $"If the chip on {at} rolls..." : "Hover a chip to see what each face does.";
@@ -295,7 +319,7 @@ public sealed partial class Hud : CanvasLayer
             var moves = movesPerFace[(int)kind];
             row.Outcome.Text = moves switch
             {
-                0 => "DIES",
+                0 => stuckOutcome,
                 1 => "1 move",
                 _ => string.Create(CultureInfo.InvariantCulture, $"{moves} moves")
             };
@@ -422,6 +446,9 @@ public sealed partial class Hud : CanvasLayer
     /// <summary>Show the resume entry while a match is in progress behind the menu.</summary>
     public void SetResumeAvailable(bool available) => _resume.Visible = available;
 
+    /// <summary>Offer "Forfeit" while a local player has a match running.</summary>
+    public void SetForfeitAvailable(bool available) => _forfeit.Visible = available;
+
     /// <summary>The in-match panels; hidden until there is a match to describe.</summary>
     public void ShowPlayPanels(bool visible)
     {
@@ -437,7 +464,8 @@ public sealed partial class Hud : CanvasLayer
     /// Offer "Play again": not to spectators, who did not play, nor to LAN clients, as only the
     /// host starts matches.
     /// </param>
-    public void ShowGameOver(GameOverText? text, bool canPlayAgain = true)
+    /// <param name="delay">Seconds before the panel fades in, so the board's last moment stays visible.</param>
+    public void ShowGameOver(GameOverText? text, bool canPlayAgain = true, double delay = 0.9)
     {
         _again.Visible = canPlayAgain;
         SetPlayAgain("Play again", enabled: true);
@@ -453,7 +481,7 @@ public sealed partial class Hud : CanvasLayer
         _gameOver.Visible = true;
         _gameOver.Modulate = new Color(1, 1, 1, 0);
         var fade = _gameOver.CreateTween();
-        fade.TweenInterval(0.9);
+        fade.TweenInterval(delay);
         fade.TweenProperty(_gameOver, CanvasItem.PropertyName.Modulate.ToString(), Colors.White, 0.35);
     }
 
@@ -580,7 +608,7 @@ public sealed partial class Hud : CanvasLayer
         var title = NewLabel(44, "DICE CHESS");
         title.HorizontalAlignment = HorizontalAlignment.Center;
         list.AddChild(title);
-        var subtitle = NewLabel(15, "Pick a chip. Roll for its class. No move? It dies.");
+        var subtitle = NewLabel(15, "Click a chip. The die decides how it moves.");
         subtitle.HorizontalAlignment = HorizontalAlignment.Center;
         subtitle.Modulate = Muted;
         list.AddChild(subtitle);
@@ -589,7 +617,16 @@ public sealed partial class Hud : CanvasLayer
         _resume.CustomMinimumSize = new Vector2(0, 40);
         _resume.AddThemeFontSizeOverride("font_size", 18);
         _resume.Pressed += () => ResumePressed?.Invoke();
-        list.AddChild(_resume);
+        _resume.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _forfeit.AddThemeFontSizeOverride("font_size", 18);
+        _forfeit.AddThemeColorOverride("font_color", Danger);
+        _forfeit.AddThemeColorOverride("font_hover_color", Danger.Lightened(0.3f));
+        _forfeit.Pressed += () => ForfeitPressed?.Invoke();
+        var running = new HBoxContainer();
+        running.AddThemeConstantOverride("separation", 10);
+        running.AddChild(_resume);
+        running.AddChild(_forfeit);
+        list.AddChild(running);
 
         var primary = AddMenuButton(list, "Play vs Bot as White", MenuChoice.VsBotAsWhite);
         primary.AddThemeStyleboxOverride("normal", ButtonStyle(Accent.Darkened(0.25f)));
@@ -619,6 +656,18 @@ public sealed partial class Hud : CanvasLayer
         _board.ItemSelected += index => BoardStyleChosen?.Invoke((BoardStyle)(int)index);
         boardRow.AddChild(_board);
         list.AddChild(boardRow);
+
+        var rulesRow = new HBoxContainer();
+        rulesRow.AddThemeConstantOverride("separation", 10);
+        rulesRow.AddChild(NewLabel(16, "No move?"));
+        _rules.AddItem("The chip is destroyed (classic)", (int)StuckChipRule.Destroy);
+        _rules.AddItem("The turn is lost", (int)StuckChipRule.ForfeitTurn);
+        _rules.AddItem("Roll again", (int)StuckChipRule.Reroll);
+        _rules.Selected = (int)StuckChipRule.Destroy;
+        _rules.CustomMinimumSize = new Vector2(0, 36);
+        _rules.ItemSelected += index => StuckRuleChosen?.Invoke((StuckChipRule)(int)index);
+        rulesRow.AddChild(_rules);
+        list.AddChild(rulesRow);
 
         _inlay.ButtonPressed = true;
         _inlay.Toggled += on => InlayToggled?.Invoke(on);
@@ -666,11 +715,12 @@ public sealed partial class Hud : CanvasLayer
 
         list.AddChild(new HSeparator());
         var rules = NewLabel(14,
-            "Each turn: click one of your chips, then roll. The die is weighted like an army: "
-            + "Pawn 50%, Knight, Bishop and Rook 12.5% each, Queen and King 6.25%. The chip moves once "
-            + "as the rolled class. If that class has no legal move from where it stands, the chip is "
-            + "destroyed. Pawns move forward only, and two squares from your back two ranks. No check, "
-            + "no king: wipe out every enemy chip to win.");
+            "Each turn: click one of your chips and the die rolls for it. Hover first to see what each "
+            + "face would do. The die is weighted like an army: Pawn 50%, Knight, Bishop and Rook 12.5% "
+            + "each, Queen and King 6.25%. The chip moves once as the rolled class. If that class has no "
+            + "legal move from where it stands, \"No move?\" above decides: the chip is destroyed, the "
+            + "turn is lost, or the die rolls again. Pawns move forward only, and two squares from your "
+            + "back two ranks. No check, no king: wipe out every enemy chip to win.");
         rules.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         rules.Modulate = Muted;
         rules.Visible = false;

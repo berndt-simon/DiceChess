@@ -8,13 +8,19 @@ using Side = DiceChess.Core.Side;
 namespace DiceChess.Net;
 
 /// <summary>A match in progress as a spectator needs it: the dice seed and every applied command.</summary>
-public sealed class MatchSnapshot(int seed, IReadOnlyList<GameCommand> commands)
+public sealed class MatchSnapshot(int seed, string rules, IReadOnlyList<GameCommand> commands)
 {
     public int Seed { get; } = seed;
+
+    /// <summary>Name of the <see cref="RuleSet"/> preset the match is played under.</summary>
+    public string Rules { get; } = rules;
 
     /// <summary>Commands as applied, rolls with their faces, so no dice need to be drawn again.</summary>
     public IReadOnlyList<GameCommand> Commands { get; } = commands;
 }
+
+/// <summary>How a match starts over the LAN: the host's dice seed and its rule preset.</summary>
+public readonly record struct MatchStart(int Seed, string Rules);
 
 /// <summary>
 /// LAN link over ENet: one host (White), at most one player (Black) and a few spectators. The
@@ -44,13 +50,16 @@ public sealed partial class NetSession : Node
     public event Action? PeerJoined;
 
     /// <summary>Player and spectator side: the host has started a fresh match with this dice seed.</summary>
-    public event Action<int>? MatchStarted;
+    public event Action<MatchStart>? MatchStarted;
 
     /// <summary>Spectator side: welcomed into a match already under way.</summary>
     public event Action<MatchSnapshot>? Spectating;
 
     /// <summary>The player of this side has left: whatever match is running, they forfeit it.</summary>
     public event Action<Side>? PlayerLeft;
+
+    /// <summary>The player of this side gave up the running match but stays connected.</summary>
+    public event Action<Side>? Forfeited;
 
     /// <summary>The other player pressed "Play again".</summary>
     public event Action? RematchRequested;
@@ -166,11 +175,55 @@ public sealed partial class NetSession : Node
     /// Host: tell player and spectators to reset to a fresh match. The seed travels along so
     /// their replay files are complete and their dice streams can cross-check the host's rolls.
     /// </summary>
-    public void AnnounceStart(int seed)
+    public void AnnounceStart(int seed, string rules)
     {
         foreach (var id in Audience())
         {
-            RpcId(id, MethodName.StartMatch, seed);
+            RpcId(id, MethodName.StartMatch, seed, rules);
+        }
+    }
+
+    /// <summary>Host or player: we give up the running match. Spectators cannot.</summary>
+    public void SendForfeit()
+    {
+        if (IsHost)
+        {
+            foreach (var id in Audience())
+            {
+                RpcId(id, MethodName.ForfeitMatch, (int)Side.White);
+            }
+        }
+        else if (IsClient && !IsSpectator && HasPeer)
+        {
+            RpcId(1, MethodName.ForfeitMatch, (int)Side.Black);
+        }
+    }
+
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ForfeitMatch(int side)
+    {
+        var sender = Multiplayer.GetRemoteSenderId();
+
+        if (IsHost)
+        {
+            // Only the player can give up for Black; pass it on to the spectators.
+            if (sender != _player)
+            {
+                return;
+            }
+
+            foreach (var spectator in _spectators)
+            {
+                RpcId(spectator, MethodName.ForfeitMatch, (int)Side.Black);
+            }
+
+            Forfeited?.Invoke(Side.Black);
+            return;
+        }
+
+        if (IsClient && sender == 1 && side is (int)Side.White or (int)Side.Black)
+        {
+            Forfeited?.Invoke((Side)side);
         }
     }
 
@@ -284,7 +337,7 @@ public sealed partial class NetSession : Node
     }
 
     [Rpc(TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
-    private void StartMatch(int seed) => MatchStarted?.Invoke(seed);
+    private void StartMatch(int seed, string rules) => MatchStarted?.Invoke(new MatchStart(seed, rules));
 
     /// <summary>Client to host, right after connecting: which version it runs, and in which role.</summary>
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
@@ -324,7 +377,7 @@ public sealed partial class NetSession : Node
                 commands[3 * i + 2] = wire.B;
             }
 
-            RpcId(sender, MethodName.WelcomeSpectator, WhiteName ?? LocalNickname, BlackName ?? string.Empty, snapshot?.Seed ?? -1, commands);
+            RpcId(sender, MethodName.WelcomeSpectator, WhiteName ?? LocalNickname, BlackName ?? string.Empty, snapshot?.Seed ?? -1, snapshot?.Rules ?? RuleSet.Classic.Name, commands);
             GD.Print($"{name} is watching.");
             return;
         }
@@ -355,7 +408,7 @@ public sealed partial class NetSession : Node
 
     /// <summary>Host to a new spectator: who plays, and the match so far (seed -1: none yet).</summary>
     [Rpc(TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
-    private void WelcomeSpectator(string white, string black, int seed, int[] commands)
+    private void WelcomeSpectator(string white, string black, int seed, string rules, int[] commands)
     {
         IsSpectator = true;
         Players(white, black);
@@ -377,7 +430,7 @@ public sealed partial class NetSession : Node
         }
 
         StatusChanged?.Invoke($"Watching {WhiteName} vs {BlackName ?? "nobody yet"}.");
-        Spectating?.Invoke(new MatchSnapshot(seed, decoded));
+        Spectating?.Invoke(new MatchSnapshot(seed, rules, decoded));
     }
 
     /// <summary>Host to spectators: who sits where now.</summary>

@@ -66,7 +66,7 @@ public sealed class ReplayTests
         replay.Record(new MakeMove(At("e2"), At("e4")));
 
         Assert.Equal(
-            "dicechess-replay 2\nversion 1.2.3\nrules Classic\nseed 7\nwhite Player\nblack Bot\nselect e2\nroll\nmove e2 e4\n",
+            "dicechess-replay 3\nversion 1.2.3\nrules Classic\nseed 7\nwhite Player\nblack Bot\nselect e2\nroll\nmove e2 e4\n",
             replay.Write());
     }
 

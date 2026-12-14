@@ -69,6 +69,37 @@ public sealed class RuleSet
     /// </summary>
     public static RuleSet Classic { get; } = new(StandardMovementTable) { Name = "Classic" };
 
+    /// <summary>Classic, except a chip without a move survives and the turn is lost.</summary>
+    public static RuleSet Forfeit { get; } = new(StandardMovementTable) { Name = "Forfeit", StuckRule = StuckChipRule.ForfeitTurn };
+
+    /// <summary>Classic, except a chip without a move rolls again (destroyed only if no class could move it).</summary>
+    public static RuleSet Reroll { get; } = new(StandardMovementTable) { Name = "Reroll", StuckRule = StuckChipRule.Reroll };
+
+    /// <summary>The rule sets players can pick; names are what replays and LAN hosts send.</summary>
+    public static IReadOnlyList<RuleSet> Presets { get; } = [Classic, Forfeit, Reroll];
+
+    /// <summary>The preset for a stuck-chip rule.</summary>
+    public static RuleSet For(StuckChipRule rule) => rule switch
+    {
+        StuckChipRule.ForfeitTurn => Forfeit,
+        StuckChipRule.Reroll => Reroll,
+        _ => Classic
+    };
+
+    /// <summary>The preset called <paramref name="name"/>, or null when there is none.</summary>
+    public static RuleSet? Named(string name)
+    {
+        foreach (var preset in Presets)
+        {
+            if (string.Equals(preset.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return preset;
+            }
+        }
+
+        return null;
+    }
+
     public IMovementRule MovementFor(PieceKind kind) => _movement[(int)kind];
 
     /// <summary>Legal moves for the chip on <paramref name="from"/> moving as <paramref name="kind"/>.</summary>

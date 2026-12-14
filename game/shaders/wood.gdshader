@@ -23,12 +23,15 @@ varying vec3 v_local;
 // Flat: an interpolated constant picks up rounding noise, which the hash would amplify into
 // per-pixel pattern jumps (stripes that crawl whenever the camera moves).
 varying flat vec3 v_seed;
+// Which part of the pattern this piece shows. Per instance, set once from code: a seed taken
+// from NODE_POSITION_WORLD would re-roll the pattern whenever the board moves (the table flip).
+instance uniform vec3 tile_seed = vec3(0.0);
 varying vec3 v_normal_local;
 
 void vertex() {
 	v_local = VERTEX * pattern_scale;
 	v_normal_local = NORMAL;
-	v_seed = NODE_POSITION_WORLD;
+	v_seed = tile_seed;
 }
 
 void fragment() {

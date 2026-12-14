@@ -99,11 +99,17 @@ public sealed partial class MatchDirector : Node
         hud.ResumePressed += () => Hud.ShowMenu(false);
 
         net.PeerJoined += () => StartMatch(Seat.Human, Seat.Remote);
-        net.MatchStarted += seed => StartMatch(Seat.Remote, net.IsSpectator ? Seat.Remote : Seat.Human, seed);
+        net.MatchStarted += start =>
+        {
+            // The host's rules count; both run the same version, so the preset is always known.
+            Rules = RuleSet.Named(start.Rules) ?? RuleSet.Classic;
+            StartMatch(Seat.Remote, net.IsSpectator ? Seat.Remote : Seat.Human, start.Seed);
+        };
+        net.Forfeited += side => OnOpponentGone(side, left: false);
         net.Spectating += Spectate;
-        net.PlayerLeft += OnPlayerLeft;
+        net.PlayerLeft += side => OnOpponentGone(side, left: true);
         net.RematchRequested += OnRematchRequested;
-        net.CurrentMatch = () => _match is not null && Array.IndexOf(_seats, Seat.Remote) >= 0 ? new MatchSnapshot(_seed, [.. _applied]) : null;
+        net.CurrentMatch = () => _match is not null && Array.IndexOf(_seats, Seat.Remote) >= 0 ? new MatchSnapshot(_seed, Rules.Name, [.. _applied]) : null;
         net.RequestReceived += OnRemoteRequest;
         net.CommandReceived += command => Execute(command);
         net.StatusChanged += hud.SetNetStatus;
@@ -162,7 +168,7 @@ public sealed partial class MatchDirector : Node
             SaveReplay();
         }
 
-        Net.AnnounceStart(matchSeed);
+        Net.AnnounceStart(matchSeed, Rules.Name);
     }
 
     /// <summary>
@@ -171,6 +177,7 @@ public sealed partial class MatchDirector : Node
     /// </summary>
     private void Spectate(MatchSnapshot snapshot)
     {
+        Rules = RuleSet.Named(snapshot.Rules) ?? RuleSet.Classic;
         StartMatch(Seat.Remote, Seat.Remote, snapshot.Seed);
 
         if (_match is not { } match)
@@ -207,28 +214,64 @@ public sealed partial class MatchDirector : Node
     }
 
     /// <summary>The player of <paramref name="side"/> has left over the LAN: they forfeit.</summary>
-    private void OnPlayerLeft(Side side)
+    /// <summary>
+    /// The player of <paramref name="side"/> over the LAN gave up or <paramref name="left"/> the
+    /// game: they forfeit, and the table goes flying.
+    /// </summary>
+    private void OnOpponentGone(Side side, bool left)
     {
-        if (_match is not { } match || match.Phase == MatchPhase.Finished || _forfeited || _seats[(int)side] != Seat.Remote)
+        if (_seats[(int)side] != Seat.Remote)
+        {
+            return;
+        }
+
+        var leaver = Who(side);
+        EndByForfeit(side, left ? $"{leaver} left the game and forfeits" : $"{leaver} gave up");
+    }
+
+    /// <summary>
+    /// "Forfeit" in the menu: the local player gives up the running match. At one screen it is
+    /// whoever is to move; against a bot or over the LAN, the local side.
+    /// </summary>
+    public void ForfeitByLocalPlayer()
+    {
+        if (_match is not { } match || match.Phase == MatchPhase.Finished || _forfeited || LocalHumans == 0)
+        {
+            return;
+        }
+
+        var side = LocalHumans == 2 ? match.ToMove : _seats[(int)Side.White] == Seat.Human ? Side.White : Side.Black;
+        Net.SendForfeit();
+        Hud.ShowMenu(false);
+        EndByForfeit(side, LocalHumans == 1 ? "You gave up" : $"{side} gave up");
+    }
+
+    private void EndByForfeit(Side loser, string reason)
+    {
+        if (_match is not { } match || match.Phase == MatchPhase.Finished || _forfeited)
         {
             return;
         }
 
         _forfeited = true;
-        var leaver = Who(side);
-        var winner = side.Opponent;
-        var title = _seats[(int)winner] == Seat.Human ? "YOU WIN" : $"{Who(winner).ToUpperInvariant()} WINS";
-        var detail = string.Create(CultureInfo.InvariantCulture, $"{leaver} left the game and forfeits after {match.Ply} plies.");
+        var winner = loser.Opponent;
+        var title = _seats[(int)loser] == Seat.Human && LocalHumans == 1
+            ? "YOU FORFEIT"
+            : _seats[(int)winner] == Seat.Human && LocalHumans == 1 ? "YOU WIN" : $"{Who(winner).ToUpperInvariant()} WINS";
+        var detail = string.Create(CultureInfo.InvariantCulture, $"{reason} after {match.Ply} plies.");
         Hud.SetRollEnabled(false);
-        Hud.SetStatus($"{leaver} forfeited", detail, Palette.ChipColor(winner));
-        Hud.ShowGameOver(new GameOverText(title, detail), CanPlayAgain);
+        Hud.SetStatus(title == "YOU FORFEIT" ? "You forfeited" : $"{Who(loser)} forfeited", detail, Palette.ChipColor(winner));
+        View.FlipTable(loser);
+        Hud.ShowGameOver(new GameOverText(title, detail), CanPlayAgain, delay: 2.2);
         Hud.Log(detail);
         GD.Print(detail);
     }
 
     /// <summary>Watch a recorded match: its seed, its decisions, played at bot pace.</summary>
+    /// <exception cref="FormatException">The replay names rules this build does not know.</exception>
     public void StartReplay(Replay replay)
     {
+        Rules = RuleSet.Named(replay.RulesName) ?? throw new FormatException($"Unknown rules \"{replay.RulesName}\".");
         _playback.Clear();
 
         foreach (var decision in replay.Decisions)
@@ -282,6 +325,7 @@ public sealed partial class MatchDirector : Node
         }
 
         Hud.SetResumeAvailable(match.Phase != MatchPhase.Finished && !_forfeited);
+        Hud.SetForfeitAvailable(match.Phase != MatchPhase.Finished && !_forfeited && LocalHumans > 0);
 
         var seat = SeatToMove(match);
 
@@ -377,8 +421,13 @@ public sealed partial class MatchDirector : Node
             case MatchPhase.AwaitingSelection or MatchPhase.AwaitingRoll:
                 if (match.Board[square] is { } chip && chip.Side == match.ToMove)
                 {
-                    // Clicking the already-selected chip again is the same as pressing roll.
-                    Submit(match.Phase == MatchPhase.AwaitingRoll && match.Selected == square ? new RollRequested() : new SelectChip(square));
+                    // One click picks the chip and rolls for it: hovering already showed the odds.
+                    if (match.Phase != MatchPhase.AwaitingRoll || match.Selected != square)
+                    {
+                        Submit(new SelectChip(square));
+                    }
+
+                    Submit(new RollRequested());
                 }
 
                 break;
@@ -533,6 +582,12 @@ public sealed partial class MatchDirector : Node
         SaveReplay();
 
         View.Present(result.Events, match.LegalMoves);
+
+        // "Roll again" leaves nothing to decide, so a local player's die simply rolls again.
+        if (match.Phase == MatchPhase.AwaitingRoll && SeatToMove(match) == Seat.Human && !Net.IsSpectator && HasEvent<RerollRequired>(result.Events))
+        {
+            Submit(new RollRequested());
+        }
         return true;
     }
 
@@ -633,18 +688,19 @@ public sealed partial class MatchDirector : Node
                 _movesPerFace[(int)kind] = _scratch.Count;
             }
 
-            View.ShowRisk(at, match.Rules.StuckProbability(match.Board, at, _scratch));
+            View.ShowRisk(at, match.Rules.StuckProbability(match.Board, at, _scratch), StuckWord(match.Rules, upper: false));
         }
         else
         {
-            View.ShowRisk(null, 0);
+            View.ShowRisk(null, 0, string.Empty);
         }
 
-        Hud.SetDie(match.Rules.Die, _shownFace, focus, focus is null ? [] : _movesPerFace);
+        Hud.SetDie(match.Rules.Die, _shownFace, focus, focus is null ? [] : _movesPerFace, StuckWord(match.Rules, upper: true));
         Hud.SetCounts(match);
 
         var busy = View.IsBusy;
-        Hud.SetRollEnabled(!busy && SeatToMove(match) == Seat.Human && match.Phase == MatchPhase.AwaitingRoll && !Hud.MenuVisible);
+        // Clicking a chip rolls for it, so the roll button is never needed.
+        Hud.SetRollEnabled(false);
 
         if (match.Phase == MatchPhase.Finished)
         {
@@ -693,11 +749,11 @@ public sealed partial class MatchDirector : Node
         switch (match.Phase)
         {
             case MatchPhase.AwaitingSelection:
-                Hud.SetStatus(who == "You" ? "Your turn: pick a chip" : $"{who}: pick a chip", "Click one of your chips. The die then decides how it moves.", swatch);
+                Hud.SetStatus(who == "You" ? "Your turn: pick a chip" : $"{who}: pick a chip", "Click one of your chips to roll for it. Hover first to see the odds.", swatch);
                 break;
 
             case MatchPhase.AwaitingRoll:
-                Hud.SetStatus($"Roll for the chip on {match.Selected}", "Space, or click the chip again. Picking another chip is fine too.", swatch);
+                Hud.SetStatus($"Rolling for the chip on {match.Selected}...", string.Empty, swatch);
                 break;
 
             case MatchPhase.AwaitingMove:
@@ -790,6 +846,33 @@ public sealed partial class MatchDirector : Node
             { } => new GameOverText("YOU LOSE", detail),
             null => new GameOverText($"{winner.ToString().ToUpperInvariant()} WINS", detail)
         };
+    }
+
+    private static bool HasEvent<T>(IReadOnlyList<GameEvent> events)
+        where T : GameEvent
+    {
+        foreach (var gameEvent in events)
+        {
+            if (gameEvent is T)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>What a roll without moves does under <paramref name="rules"/>, for odds and risk labels.</summary>
+    private static string StuckWord(RuleSet rules, bool upper)
+    {
+        var word = rules.StuckRule switch
+        {
+            StuckChipRule.ForfeitTurn => "turn lost",
+            StuckChipRule.Reroll => "reroll",
+            _ => "dies"
+        };
+
+        return upper ? word.ToUpperInvariant() : word;
     }
 
     /// <summary>Only matches this machine starts can be restarted from here.</summary>
