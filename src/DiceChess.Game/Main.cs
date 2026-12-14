@@ -10,9 +10,6 @@ namespace DiceChess;
 /// <summary>Scene root. Builds the world in code and wires the pieces together.</summary>
 public sealed partial class Main : Node3D
 {
-	// Before any field below or any text on screen.
-	static Main() => AppCulture.Apply();
-
 	private readonly CameraRig _rig = new() { Name = "CameraRig" };
 	private readonly Hud _hud = new() { Name = "Hud" };
 	private readonly Preferences _preferences = Preferences.Load();
@@ -148,6 +145,11 @@ public sealed partial class Main : Node3D
 			default:
 				_hud.ShowMenu(true);
 				break;
+		}
+
+		if (DevOptions.Hover is { } hover)
+		{
+			_director.PreviewHover(Replay.ParseSquare(hover));
 		}
 
 		if (DevOptions.ForfeitAfter > 0)

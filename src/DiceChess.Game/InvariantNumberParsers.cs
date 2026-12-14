@@ -5,8 +5,9 @@ using ConsoleAppFramework;
 namespace DiceChess;
 
 /// <summary>
-/// ConsoleAppFramework parses primitives with the current culture, so on a German machine
-/// "3.6" would become 36. Its hook for that is a parameter attribute implementing
+/// ConsoleAppFramework parses primitives with the current culture. The exported game runs in
+/// invariant globalization mode (Directory.Build.props), but in the editor the host's culture
+/// applies, and on a German machine "3.6" would become 36. Its hook for that is a parameter attribute implementing
 /// <see cref="IArgumentParser{T}"/>; these parse numbers invariantly, the same on every machine.
 /// </summary>
 [AttributeUsage(AttributeTargets.Parameter)]

@@ -770,6 +770,9 @@ public sealed partial class MatchDirector : Node
     /// The chip the player is weighing up: the hovered own chip, else the selected one. Only
     /// while a local player is choosing; bots and remote players do not need the help.
     /// </summary>
+    /// <summary>Dev: behave as if the mouse were over <paramref name="square"/>.</summary>
+    public void PreviewHover(Square square) => _hovered = square;
+
     private Square? FocusedChip(Match match)
     {
         if (match.Phase is not (MatchPhase.AwaitingSelection or MatchPhase.AwaitingRoll) || !HumanMayAct(out _))

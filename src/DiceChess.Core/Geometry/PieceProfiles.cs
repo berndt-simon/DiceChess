@@ -12,10 +12,15 @@ namespace DiceChess.Core.Geometry;
 /// </summary>
 public static class PieceProfiles
 {
+    // Both faces carry the bevel and the groove ring: a chip tossed in a table flip shows its
+    // underside.
     public static Vector2[] Chip { get; } =
     [
         new(0.00f, 0.000f),
-        new(0.33f, 0.000f),
+        new(0.25f, 0.000f),
+        new(0.27f, 0.015f),
+        new(0.29f, 0.000f),
+        new(0.34f, 0.000f),
         new(0.36f, 0.020f),
         new(0.36f, 0.120f),
         new(0.34f, 0.140f),

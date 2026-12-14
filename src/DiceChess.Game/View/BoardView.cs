@@ -20,6 +20,12 @@ public sealed partial class BoardView : Node3D
     private readonly Dictionary<int, MeshInstance3D> _chips = [];
     private string _riskWord = string.Empty;
     private Tween? _flip;
+
+    private const int NormalTicksPerSecond = 60;
+    private const int FlipTicksPerSecond = 240;
+
+    /// <summary>Bodies of a table flip, removed when the next match starts.</summary>
+    private readonly List<Node> _flipNodes = [];
     private readonly Queue<Func<Tween?>> _steps = new();
     private readonly List<Node3D> _markers = [];
     private readonly List<Label3D> _coordinates = [];
@@ -148,7 +154,18 @@ public sealed partial class BoardView : Node3D
         // A flipped table from the last match stands back on its feet.
         _flip?.Kill();
         _flip = null;
+        Engine.PhysicsTicksPerSecond = NormalTicksPerSecond;
         Transform = Transform3D.Identity;
+
+        foreach (var node in _flipNodes)
+        {
+            if (IsInstanceValid(node))
+            {
+                node.QueueFree();
+            }
+        }
+
+        _flipNodes.Clear();
         _steps.Clear();
         _active?.Kill();
         _active = null;
@@ -645,53 +662,93 @@ public sealed partial class BoardView : Node3D
         // Which way the leaver sits along Z: their back rank is on that side.
         var leaverZ = MathF.Sign(ToWorld(leaver == Side.White ? new Square(0, 0) : new Square(0, Square.Size - 1)).Z);
         var hinge = new Vector3(0f, 0f, -leaverZ * 4.6f);
-        var flights = new List<ChipFlight>(_chips.Count);
+        // Real bodies, so chips bounce off each other and off the board instead of passing through.
+        // Table and chips live in the parent, which stays put. The table is kinematic and must move
+        // by its own transform: AnimatableBody3D only syncs changes of its local transform, so a
+        // body riding on this node's tilt would stay flat in the physics world while the board rose
+        // through the chips. The visible board follows the body instead.
+        var world = GetParent<Node3D>();
+        var table = new AnimatableBody3D { Name = "FlipTable" };
+        table.AddChild(new CollisionShape3D
+        {
+            Shape = new BoxShape3D { Size = new Vector3(9.1f, 0.3f, 9.1f) },
+            Position = new Vector3(0f, -0.15f, 0f)
+        });
+        world.AddChild(table);
+        table.GlobalTransform = GlobalTransform;
+        _flipNodes.Add(table);
+        var rest = table.Transform;
+        var flung = new List<FlungChip>(_chips.Count);
+        var bounce = new PhysicsMaterial { Bounce = 0.35f, Friction = 0.6f };
 
         foreach (var chip in _chips.Values)
         {
             var side = chip.MaterialOverride == _chipMaterials[(int)Side.White] ? Side.White : Side.Black;
+            var body = new RigidBody3D
+            {
+                Name = "Flung" + chip.Name,
+                Mass = 0.05f,
+                PhysicsMaterialOverride = bounce,
+
+                // Thin and fast: without it a chip can tunnel through another in one step.
+                ContinuousCd = true
+            };
+            body.AddChild(new CollisionShape3D
+            {
+                Shape = new CylinderShape3D { Radius = 0.36f, Height = 0.14f },
+                Position = new Vector3(0f, 0.07f, 0f)
+            });
+            world.AddChild(body);
+            body.GlobalTransform = chip.GlobalTransform;
+            chip.Reparent(body);
+
             // Low and short enough that the far side's chips stay in view.
-            var velocity = new Vector3(Jitter() * 2.2f, 4.2f + 1.8f * (float)_random.NextDouble(), -leaverZ * (1.2f + 2.2f * (float)_random.NextDouble()));
-            var spin = new Vector3(Jitter(), Jitter(), Jitter()).Normalized() * (7f + 9f * (float)_random.NextDouble());
-            flights.Add(new ChipFlight(chip, side, chip.Position, velocity, spin, 0.06f + 0.14f * (float)_random.NextDouble()));
+            body.LinearVelocity = new Vector3(Jitter() * 2.2f, 4.2f + 1.8f * (float)_random.NextDouble(), -leaverZ * (1.2f + 2.2f * (float)_random.NextDouble()));
+            body.AngularVelocity = new Vector3(Jitter(), Jitter(), Jitter()).Normalized() * (7f + 9f * (float)_random.NextDouble());
+            _flipNodes.Add(body);
+            flung.Add(new FlungChip(body, side));
         }
 
         _chips.Clear();
         Rig.Shake(0.5f);
 
-        const float airtime = 0.8f;
-        const float gravity = -14f;
+        // At 60 steps a second the table's edge moves about 0.28 per step, twice a chip's
+        // thickness, so a chip could sit inside the board or another chip for a frame. Finer steps
+        // while the table flies; the normal rate comes back when the flip is over.
+        Engine.PhysicsTicksPerSecond = FlipTicksPerSecond;
+
         _flip = CreateTween();
+
+        // In step with physics, so the tilting table pushes the chips smoothly.
+        _flip.SetProcessMode(Tween.TweenProcessMode.Physics);
         _flip.TweenMethod(
             Callable.From<float>(t =>
             {
-                // The board rears up on the leaver's side and drops back.
-                var lift = MathF.Sin(MathF.Min(t / 0.7f, 1f) * MathF.PI) * 0.42f;
+                // The board rears up on the leaver's side and drops back. Eased in, so it lifts the
+                // chips rather than batting them out of view: the near edge is about 9 from the hinge.
+                var rise = MathF.Sin(t * MathF.PI);
+                var lift = rise * rise * 0.3f;
                 var basis = new Basis(Vector3.Right, -leaverZ * lift);
-                Transform = new Transform3D(basis, hinge - basis * hinge);
-
-                foreach (var flight in flights)
-                {
-                    var time = MathF.Max(0f, t - flight.Delay);
-                    var position = flight.Start + flight.Velocity * time + new Vector3(0f, 0.5f * gravity * time * time, 0f);
-                    flight.Chip.Position = position with { Y = MathF.Max(position.Y, 0f) };
-                    flight.Chip.Rotation = flight.Spin * time;
-                }
+                table.Transform = rest * new Transform3D(basis, hinge - basis * hinge);
+                Transform = table.Transform;
             }),
             0f,
-            airtime,
-            airtime);
+            1f,
+            0.9f);
+        _flip.TweenInterval(0.15f);
 
-        foreach (var flight in flights)
+        foreach (var chip in flung)
         {
             _flip.TweenInterval(0.035f);
             _flip.TweenCallback(Callable.From(() =>
             {
-                Effects.Explode(this, flight.Chip.Position, Palette.ChipColor(flight.Side));
+                Effects.Explode(world, chip.Body.GlobalPosition, Palette.ChipColor(chip.Side));
                 Rig.Shake(0.2f);
-                flight.Chip.QueueFree();
+                chip.Body.QueueFree();
             }));
         }
+
+        _flip.TweenCallback(Callable.From(() => Engine.PhysicsTicksPerSecond = NormalTicksPerSecond));
     }
 
     private Tween NewTween() => CreateTween();
@@ -861,5 +918,5 @@ public sealed partial class BoardView : Node3D
         OutlineSize = 0
     };
     private readonly record struct InlayStrip(Mesh Mesh, Vector3 Position);
-    private readonly record struct ChipFlight(MeshInstance3D Chip, Side Side, Vector3 Start, Vector3 Velocity, Vector3 Spin, float Delay);
+    private readonly record struct FlungChip(RigidBody3D Body, Side Side);
 }

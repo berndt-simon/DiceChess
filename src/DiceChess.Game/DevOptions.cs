@@ -62,6 +62,9 @@ public static class DevOptions
     /// <summary>Seconds after which the local player forfeits (to look at the table flip); 0 never.</summary>
     public static double ForfeitAfter { get; private set; }
 
+    /// <summary>Square to treat as hovered (for screenshots of the odds preview), e.g. "e2".</summary>
+    public static string? Hover { get; private set; }
+
     /// <summary>Dice Chess development options.</summary>
     /// <param name="mode">Skip the menu: bot, bot-black, hotseat, botvbot, or LAN host, join, watch, find.</param>
     /// <param name="level">Bot strength for --mode: Easy, Medium or Hard.</param>
@@ -77,6 +80,7 @@ public static class DevOptions
     /// <param name="nick">LAN name for this run.</param>
     /// <param name="autoplay">A bot plays the local seat (for unattended LAN tests).</param>
     /// <param name="forfeitAfter">Seconds after which the local player forfeits; 0 never.</param>
+    /// <param name="hover">Square to treat as hovered, e.g. e2 (screenshots of the odds preview).</param>
     private static void Apply(
         string? mode = null,
         BotLevel? level = null,
@@ -91,8 +95,10 @@ public static class DevOptions
         string address = "127.0.0.1",
         string? nick = null,
         bool autoplay = false,
-        [InvariantDouble] double forfeitAfter = 0)
+        [InvariantDouble] double forfeitAfter = 0,
+        string? hover = null)
     {
+        Hover = hover;
         ForfeitAfter = forfeitAfter;
         Address = address;
         Nickname = nick;
