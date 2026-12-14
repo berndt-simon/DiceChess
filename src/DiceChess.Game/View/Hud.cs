@@ -960,6 +960,26 @@ public sealed partial class Hud : CanvasLayer
         theme.SetStylebox("hover", "OptionButton", ButtonStyle(new Color(0.30f, 0.30f, 0.37f)));
         theme.SetStylebox("pressed", "OptionButton", ButtonStyle(new Color(0.14f, 0.14f, 0.18f)));
         theme.SetStylebox("focus", "OptionButton", new StyleBoxEmpty());
+        // Every state a toggle can be in needs the same content margins, or the control shifts
+        // when it changes state. hover_pressed is the one easily forgotten: without it, a toggled
+        // button under the mouse falls back to the engine's style and its different padding.
+        theme.SetStylebox("hover_pressed", "Button", ButtonStyle(new Color(0.24f, 0.24f, 0.30f)));
+        theme.SetStylebox("hover_pressed", "OptionButton", ButtonStyle(new Color(0.30f, 0.30f, 0.37f)));
+
+        // Switches sit flat on the panel; hover only lightens the row, padding never changes.
+        var flat = ButtonStyle(new Color(0f, 0f, 0f, 0f));
+        var lit = ButtonStyle(new Color(1f, 1f, 1f, 0.06f));
+
+        foreach (var state in (ReadOnlySpan<string>)["normal", "pressed", "disabled"])
+        {
+            theme.SetStylebox(state, "CheckButton", flat);
+        }
+
+        theme.SetStylebox("hover", "CheckButton", lit);
+        theme.SetStylebox("hover_pressed", "CheckButton", lit);
+        theme.SetStylebox("focus", "CheckButton", new StyleBoxEmpty());
+        theme.SetColor("font_pressed_color", "CheckButton", Colors.White);
+        theme.SetColor("font_hover_pressed_color", "CheckButton", Colors.White);
         theme.SetColor("font_hover_color", "Button", Colors.White);
         theme.SetColor("font_pressed_color", "Button", Accent);
         return theme;
